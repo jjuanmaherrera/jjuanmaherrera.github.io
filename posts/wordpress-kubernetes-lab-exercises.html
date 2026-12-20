@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hands-on Lab Kubernetes Exercise - WordPress | Blog</title>
+    <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
+</head>
+<body class="bg-[#fafafa] text-[#1a1a1a] antialiased">
+    <nav class="border-b border-gray-100 bg-white sticky top-0 z-50">
+        <div class="max-w-4xl mx-auto px-6 h-16 flex items-center justify-between">
+            <a href="/index.html" class="font-bold text-xl tracking-tighter">BLOG.</a>
+            <div class="space-x-8 text-sm font-medium text-gray-600">
+                <a href="/about.html" class="hover:text-black transition">About</a>
+            </div>
+        </div>
+    </nav>
+
+    <main class="max-w-4xl mx-auto px-6 py-12">
+        
+<article class="prose prose-slate max-w-none">
+    <h1 class="text-4xl font-bold mb-2">Hands-on Lab Kubernetes Exercise - WordPress</h1>
+    
+    <!-- Tags Section -->
+    
+    <div class="flex flex-wrap gap-2 mb-8">
+        
+        <span class="text-[10px] font-bold uppercase tracking-widest bg-gray-100 text-gray-500 px-2 py-1 rounded">
+            kubernetes
+        </span>
+        
+        <span class="text-[10px] font-bold uppercase tracking-widest bg-gray-100 text-gray-500 px-2 py-1 rounded">
+            cka
+        </span>
+        
+    </div>
+    
+
+    <!-- Toggleable Table of Contents -->
+    <div class="mb-8 border-b border-gray-100 pb-4">
+        <button 
+            onclick="toggleToc()" 
+            class="flex items-center gap-2 text-sm font-bold uppercase tracking-widest text-gray-500 hover:text-black transition-colors"
+            aria-expanded="false"
+            id="toc-button"
+        >
+            <span>Contents</span>
+            <svg id="toc-arrow" class="w-4 h-4 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+            </svg>
+        </button>
+        <div id="toc-container" class="hidden mt-4 text-sm text-gray-600 border-l border-gray-100 pl-4">
+            <div class="toc">
+<ul>
+<li><a href="#goal-and-lab-assumptions">Goal and lab assumptions</a></li>
+<li><a href="#target-architecture">Target architecture</a></li>
+<li><a href="#exercise-0-inspect-the-cluster">Exercise 0 — Inspect the cluster</a></li>
+<li><a href="#exercise-1-create-the-namespace">Exercise 1 — Create the namespace</a></li>
+<li><a href="#exercise-2-provision-persistent-storage">Exercise 2 — Provision persistent storage</a></li>
+<li><a href="#exercise-3-create-the-database-secret">Exercise 3 — Create the database Secret</a></li>
+<li><a href="#exercise-4-create-application-configuration">Exercise 4 — Create application configuration</a></li>
+<li><a href="#exercise-5-deploy-mysql">Exercise 5 — Deploy MySQL</a></li>
+<li><a href="#exercise-6-expose-mysql-internally">Exercise 6 — Expose MySQL internally</a></li>
+<li><a href="#exercise-7-configure-serviceaccount-and-rbac">Exercise 7 — Configure ServiceAccount and RBAC</a></li>
+<li><a href="#exercise-8-deploy-wordpress">Exercise 8 — Deploy WordPress</a></li>
+<li><a href="#exercise-9-expose-wordpress-inside-the-cluster">Exercise 9 — Expose WordPress inside the cluster</a></li>
+<li><a href="#exercise-10-configure-ingress-optional-if-no-controller">Exercise 10 — Configure Ingress (optional if no controller)</a></li>
+<li><a href="#exercise-11-apply-networkpolicies">Exercise 11 — Apply NetworkPolicies</a></li>
+<li><a href="#exercise-12-prove-persistence">Exercise 12 — Prove persistence</a></li>
+<li><a href="#exercise-13-update-configuration-and-credentials">Exercise 13 — Update configuration and credentials</a></li>
+<li><a href="#exercise-14-deployment-lifecycle-and-scaling">Exercise 14 — Deployment lifecycle and scaling</a></li>
+<li><a href="#exercise-15-troubleshooting-scenarios">Exercise 15 — Troubleshooting scenarios</a><ul>
+<li><a href="#a-wordpress-is-crashloopbackoff">A. WordPress is CrashLoopBackOff</a></li>
+<li><a href="#b-wordpress-service-has-no-endpoints">B. WordPress Service has no endpoints</a></li>
+<li><a href="#c-mysql-pod-is-pending">C. MySQL Pod is Pending</a></li>
+<li><a href="#d-wordpress-reports-a-database-connection-error">D. WordPress reports a database connection error</a></li>
+<li><a href="#e-ingress-returns-404-or-503">E. Ingress returns 404 or 503</a></li>
+<li><a href="#f-networkpolicy-blocks-all-traffic">F. NetworkPolicy blocks all traffic</a></li>
+</ul>
+</li>
+<li><a href="#exercise-16-final-end-to-end-validation">Exercise 16 — Final end-to-end validation</a></li>
+<li><a href="#optional-cka-speed-challenge">Optional CKA speed challenge</a></li>
+<li><a href="#concepts-to-explain-after-completing-the-lab">Concepts to explain after completing the lab</a></li>
+</ul>
+</div>
+
+        </div>
+    </div>
+
+    <div class="article-body">
+        <h2 id="goal-and-lab-assumptions">Goal and lab assumptions</h2>
+<p>Build WordPress backed by MySQL in Kubernetes, starting from an empty namespace. You will create storage, configuration, credentials, Deployments, Services, RBAC, Ingress, and NetworkPolicies, then validate persistence and troubleshoot failures.</p>
+<p>Assumptions:
+- Use a disposable Kubernetes v1.37 lab cluster.
+- A default StorageClass is available, or you can provision PVs manually.
+- An Ingress controller is needed for the Ingress exercise.
+- A CNI plugin that enforces NetworkPolicy is needed for the network-policy exercises.
+- Use test credentials only. Do not commit Secret values to Git.
+- Example images: <code>mysql:8.4</code> and <code>wordpress:6</code>; pin exact versions or digests in controlled environments.
+- Start with one WordPress replica. Do not scale it with a <code>ReadWriteOnce</code> uploads volume; multiple replicas need shared storage such as <code>ReadWriteMany</code> or a different uploads architecture.</p>
+<h2 id="target-architecture">Target architecture</h2>
+<p><img src="/assets/img/k8s-deployment-wordpress-example-diagram.png" alt="Kubernetes - Wordpress example" class="rounded-lg my-8"></p>
+<blockquote>
+<p>WordPress does not need Kubernetes API access to serve web traffic. The RBAC task is a separate least-privilege exercise; do not grant broad permissions just to make WordPress run.</p>
+</blockquote>
+<hr />
+<h2 id="exercise-0-inspect-the-cluster">Exercise 0 — Inspect the cluster</h2>
+<div class="question-deck my-8"><p class="font-semibold text-lg mb-2">1. Display your current context and cluster information.</p><details class="group border-l-4 border-gray-200 pl-4 transition-all"><summary class="list-none cursor-pointer font-medium text-blue-600 hover:text-blue-800 transition-colors">Show answer and explanation <span class="inline-block transition-transform group-open:rotate-180">↓</span></summary><div class="mt-4 prose prose-slate max-w-none"><p><code>kubectl get nodes -o wide</code></p></div></details></div>
+
+<ol>
+<li>List nodes and verify they are Ready.</li>
+<li>Inspect StorageClasses and identify the default.</li>
+<li>Check whether an IngressClass exists.</li>
+<li>Determine whether your CNI enforces NetworkPolicy.</li>
+<li>Create a working directory for manifests.</li>
+</ol>
+<p><strong>Pass criteria:</strong> You know which storage class to use and whether Ingress and NetworkPolicy tasks are supported.</p>
+<p>Useful commands: <code>kubectl config current-context</code>, <code>kubectl cluster-info</code>, <code>kubectl get nodes -o wide</code>, <code>kubectl get storageclass</code>, <code>kubectl get ingressclass</code>, <code>kubectl get pods -A</code>.</p>
+<h2 id="exercise-1-create-the-namespace">Exercise 1 — Create the namespace</h2>
+<ol>
+<li>Create a namespace named <code>wordpress</code>.</li>
+<li>Add an application label to it.</li>
+<li>Set it as your current namespace, or use <code>-n wordpress</code> consistently.</li>
+<li>Verify that resources are isolated in this namespace.</li>
+</ol>
+<p><strong>Pass criteria:</strong> The namespace exists and is labelled.</p>
+<h2 id="exercise-2-provision-persistent-storage">Exercise 2 — Provision persistent storage</h2>
+<p>Create two PVCs in <code>wordpress</code>:</p>
+<table>
+<thead>
+<tr>
+<th>PVC</th>
+<th style="text-align: right;">Capacity</th>
+<th>Access mode</th>
+<th>Mount purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mysql-pvc</code></td>
+<td style="text-align: right;">5Gi</td>
+<td><code>ReadWriteOnce</code></td>
+<td>MySQL data directory</td>
+</tr>
+<tr>
+<td><code>wordpress-pvc</code></td>
+<td style="text-align: right;">5Gi</td>
+<td><code>ReadWriteOnce</code></td>
+<td>WordPress files and uploads</td>
+</tr>
+</tbody>
+</table>
+<p>Tasks:</p>
+<ol>
+<li>Inspect the StorageClass provisioner and volume binding mode.</li>
+<li>Create both claims using the appropriate StorageClass.</li>
+<li>Wait for them to become Bound.</li>
+<li>Describe each PVC and inspect events.</li>
+<li>Find the PVs associated with the claims and record their reclaim policy.</li>
+</ol>
+<p><strong>Pass criteria:</strong> Both PVCs are Bound and you can identify their PVs.</p>
+<p><strong>Troubleshoot:</strong> If a PVC stays Pending, inspect events. Check for a missing StorageClass, unavailable provisioner, unsupported access mode, insufficient capacity, or delayed binding.</p>
+<h2 id="exercise-3-create-the-database-secret">Exercise 3 — Create the database Secret</h2>
+<p>Create <code>wordpress-db-secret</code> with keys:
+- <code>MYSQL_ROOT_PASSWORD</code>
+- <code>MYSQL_DATABASE</code> (use <code>wordpress</code>)
+- <code>MYSQL_USER</code> (use <code>wpuser</code>)
+- <code>MYSQL_PASSWORD</code></p>
+<p>Tasks:
+1. Create the Secret imperatively or from YAML.
+2. Verify the keys exist without printing decoded values.
+3. Explain why passwords belong in a Secret rather than a ConfigMap.
+4. Explain why base64 is encoding, not encryption.
+5. Find out how your cluster protects Secrets at rest and restricts access to them.</p>
+<p><strong>Pass criteria:</strong> The Secret exists with all four keys, and your verification does not reveal credentials.</p>
+<h2 id="exercise-4-create-application-configuration">Exercise 4 — Create application configuration</h2>
+<p>Create a ConfigMap named <code>wordpress-config</code> with:
+- <code>WORDPRESS_DEBUG</code> set to <code>0</code>
+- <code>WORDPRESS_CONFIG_EXTRA</code> containing a valid PHP configuration fragment that disables file editing in the WordPress dashboard.</p>
+<p>Tasks:
+1. Create and inspect the ConfigMap.
+2. Explain which settings are safe for a ConfigMap and which must be Secret values.
+3. Decide how the Deployment will inject these values into the container.</p>
+<p><strong>Pass criteria:</strong> The ConfigMap exists and contains non-sensitive configuration.</p>
+<h2 id="exercise-5-deploy-mysql">Exercise 5 — Deploy MySQL</h2>
+<p>Create a Deployment named <code>mysql</code> with:
+- One replica and image <code>mysql:8.4</code>
+- Container port <code>3306</code>
+- Environment variables sourced from <code>wordpress-db-secret</code>
+- <code>mysql-pvc</code> mounted at <code>/var/lib/mysql</code>
+- CPU and memory requests and limits
+- A readiness probe that verifies MySQL is ready to accept connections
+- A liveness probe with suitable startup delay and thresholds</p>
+<p>Tasks:
+1. Write and apply the manifest.
+2. Watch the Pod until Ready.
+3. Inspect events and logs.
+4. Confirm the PVC is mounted.
+5. Verify initialization without exposing passwords.</p>
+<p><strong>Pass criteria:</strong> One MySQL replica is available, its Pod is Ready, and the data volume is mounted.</p>
+<p><strong>Troubleshoot:</strong> Investigate a wrong Secret key, unbound PVC, insufficient memory, or incorrect mount path using <code>describe</code>, events, and logs.</p>
+<h2 id="exercise-6-expose-mysql-internally">Exercise 6 — Expose MySQL internally</h2>
+<p>Create a Service named <code>mysql</code>:
+- Type <code>ClusterIP</code>
+- Port and targetPort <code>3306</code>
+- Selector matching the MySQL Pod labels</p>
+<p>Tasks:
+1. Create the Service.
+2. Inspect its selector and endpoints.
+3. Launch a temporary diagnostic Pod in the namespace.
+4. Resolve <code>mysql</code> using cluster DNS.
+5. Test TCP connectivity to <code>mysql:3306</code>.
+6. Explain why MySQL should not be publicly exposed for this lab.</p>
+<p><strong>Pass criteria:</strong> The Service has a ready endpoint, DNS resolves, and TCP connectivity succeeds.</p>
+<h2 id="exercise-7-configure-serviceaccount-and-rbac">Exercise 7 — Configure ServiceAccount and RBAC</h2>
+<ol>
+<li>Create ServiceAccount <code>wordpress-sa</code>.</li>
+<li>Create a namespace Role that permits only <code>get</code>, <code>list</code>, and <code>watch</code> on Pods.</li>
+<li>Bind it to <code>wordpress-sa</code> with a RoleBinding.</li>
+<li>Use <code>kubectl auth can-i</code> to verify that listing Pods is allowed.</li>
+<li>Verify that creating Pods, reading Secrets, and modifying Deployments are denied.</li>
+<li>Explain Role versus ClusterRole and RoleBinding versus ClusterRoleBinding.</li>
+<li>Configure the WordPress Deployment to use this ServiceAccount.</li>
+<li>Disable automatic API token mounting in the WordPress Pod unless the workload actually needs Kubernetes API access.</li>
+</ol>
+<p><strong>Pass criteria:</strong> The allowed action is authorized, prohibited actions are denied, and no broad permissions are granted.</p>
+<h2 id="exercise-8-deploy-wordpress">Exercise 8 — Deploy WordPress</h2>
+<p>Create Deployment <code>wordpress</code> with:
+- One replica and image <code>wordpress:6</code>
+- Container port <code>80</code>
+- ServiceAccount <code>wordpress-sa</code>
+- <code>WORDPRESS_DB_HOST</code> set to <code>mysql:3306</code>
+- <code>WORDPRESS_DB_NAME</code>, <code>WORDPRESS_DB_USER</code>, and <code>WORDPRESS_DB_PASSWORD</code> sourced from the matching Secret keys
+- <code>WORDPRESS_DEBUG</code> and <code>WORDPRESS_CONFIG_EXTRA</code> sourced from the ConfigMap
+- <code>wordpress-pvc</code> mounted at <code>/var/www/html</code>
+- CPU and memory requests and limits
+- A readiness probe for the HTTP endpoint
+- A liveness probe with suitable initial delay and thresholds</p>
+<p>Tasks:
+1. Write and apply the Deployment.
+2. Wait for the Pod to become Ready.
+3. Inspect environment variable sources without exposing Secret values.
+4. Confirm the volume mount.
+5. Inspect rollout status and logs.
+6. Verify WordPress can connect to MySQL.</p>
+<p><strong>Pass criteria:</strong> The Deployment has one available replica, the Pod is Ready, the PVC is mounted, and WordPress connects to the database.</p>
+<p><strong>Troubleshoot:</strong> Intentionally break one database environment variable reference. Diagnose the failure and restore the correct reference.</p>
+<h2 id="exercise-9-expose-wordpress-inside-the-cluster">Exercise 9 — Expose WordPress inside the cluster</h2>
+<p>Create Service <code>wordpress</code>:
+- Type <code>ClusterIP</code>
+- Port <code>80</code>, targetPort <code>80</code>
+- Selector matching the WordPress Pod labels</p>
+<p>Tasks:
+1. Create the Service and inspect its endpoints.
+2. Use a temporary curl-capable Pod to request <code>http://wordpress</code>.
+3. Inspect the HTTP status and headers.
+4. Explain ClusterIP versus NodePort versus LoadBalancer.</p>
+<p><strong>Pass criteria:</strong> The Service has a ready endpoint and an in-cluster client receives an HTTP response.</p>
+<h2 id="exercise-10-configure-ingress-optional-if-no-controller">Exercise 10 — Configure Ingress (optional if no controller)</h2>
+<ol>
+<li>Identify the installed IngressClass.</li>
+<li>Create Ingress <code>wordpress</code>.</li>
+<li>Route host <code>wordpress.example.test</code>, path <code>/</code>, to Service <code>wordpress</code> port <code>80</code>.</li>
+<li>Set the correct IngressClass.</li>
+<li>Inspect its address and events.</li>
+<li>Test using the controller address and a Host header; use a temporary hosts-file entry if needed.</li>
+<li>Explain where TLS configuration belongs and what a TLS Secret contains.</li>
+</ol>
+<p><strong>Pass criteria:</strong> Requests for <code>wordpress.example.test</code> reach the WordPress application.</p>
+<p><strong>Optional:</strong> Configure HTTPS using a lab certificate and TLS Secret.</p>
+<h2 id="exercise-11-apply-networkpolicies">Exercise 11 — Apply NetworkPolicies</h2>
+<p>Requires a CNI that enforces NetworkPolicy; otherwise objects may be accepted but have no effect.</p>
+<p>Create policies implementing this intent:
+1. Deny unsolicited ingress to application Pods by default.
+2. Allow approved Ingress/controller traffic to WordPress on TCP <code>80</code>.
+3. Allow WordPress Pods to connect to MySQL on TCP <code>3306</code>.
+4. Allow MySQL ingress only from WordPress Pods on TCP <code>3306</code>.
+5. Preserve DNS access to cluster DNS.
+6. If you add egress restrictions, account for DNS and any other traffic required by your environment.</p>
+<p>Tasks:
+- Label Pods consistently.
+- Create and inspect the policies.
+- Verify WordPress-to-MySQL traffic succeeds.
+- Verify an unrelated Pod cannot connect to MySQL.
+- Verify DNS still works.
+- Explain which Pods each policy selects.</p>
+<p><strong>Pass criteria:</strong> Required traffic works, unapproved database access is blocked, and DNS continues to work.</p>
+<p><strong>Troubleshoot:</strong> Introduce an incorrect Pod selector, diagnose the blocked traffic, and correct it.</p>
+<h2 id="exercise-12-prove-persistence">Exercise 12 — Prove persistence</h2>
+<ol>
+<li>Complete WordPress setup and create a test post or upload a test image.</li>
+<li>Record the WordPress and MySQL Pod names.</li>
+<li>Delete only the WordPress Pod and wait for its Deployment to recreate it.</li>
+<li>Verify the site and uploaded file remain.</li>
+<li>Delete only the MySQL Pod and wait for it to be recreated.</li>
+<li>Verify database content remains.</li>
+<li>Inspect PVCs and PVs.</li>
+<li>Explain the difference between deleting a Pod, PVC, and PV, and how the reclaim policy affects data.</li>
+</ol>
+<p><strong>Pass criteria:</strong> Application data survives Pod replacement and both PVCs remain Bound.</p>
+<blockquote>
+<p>Do not delete the PVCs in this exercise. Depending on the reclaim policy and storage backend, deleting a claim can lead to data loss.</p>
+</blockquote>
+<h2 id="exercise-13-update-configuration-and-credentials">Exercise 13 — Update configuration and credentials</h2>
+<ol>
+<li>Change a non-sensitive ConfigMap value.</li>
+<li>Observe whether a running container sees the change.</li>
+<li>Determine whether the application needs a restart to consume it.</li>
+<li>In a controlled test, rotate a database credential and explain the coordination required between MySQL and WordPress.</li>
+<li>Explain why changing a Secret does not guarantee an application has reloaded the value.</li>
+<li>Trigger a controlled Deployment rollout restart and verify health.</li>
+</ol>
+<p><strong>Pass criteria:</strong> You can explain environment-variable refresh behavior versus mounted ConfigMap/Secret files and perform a safe rollout.</p>
+<h2 id="exercise-14-deployment-lifecycle-and-scaling">Exercise 14 — Deployment lifecycle and scaling</h2>
+<ol>
+<li>Inspect WordPress rollout history.</li>
+<li>Update the WordPress image to another valid tag.</li>
+<li>Watch the rolling update and verify readiness.</li>
+<li>Roll back to the previous revision.</li>
+<li>Change resource requests and limits.</li>
+<li>Scale to zero and back to one.</li>
+<li>Explain why two replicas may not work correctly with the <code>ReadWriteOnce</code> uploads PVC.</li>
+<li>Describe what would be needed for a highly available WordPress frontend.</li>
+</ol>
+<p><strong>Pass criteria:</strong> You can inspect history, update, roll back, scale, and explain storage implications.</p>
+<h2 id="exercise-15-troubleshooting-scenarios">Exercise 15 — Troubleshooting scenarios</h2>
+<p>Perform these in a disposable lab and restore the application after each scenario.</p>
+<h3 id="a-wordpress-is-crashloopbackoff">A. WordPress is CrashLoopBackOff</h3>
+<ul>
+<li>Inspect Pod events and previous logs.</li>
+<li>Check environment variable references.</li>
+<li>Check MySQL readiness and connectivity.</li>
+<li>Identify and fix the cause.</li>
+</ul>
+<h3 id="b-wordpress-service-has-no-endpoints">B. WordPress Service has no endpoints</h3>
+<ul>
+<li>Compare Service selectors with Pod labels.</li>
+<li>Check Pod readiness.</li>
+<li>Correct the selector or readiness issue.</li>
+</ul>
+<h3 id="c-mysql-pod-is-pending">C. MySQL Pod is Pending</h3>
+<ul>
+<li>Inspect Pod and PVC events.</li>
+<li>Check StorageClass and volume binding.</li>
+<li>Check node capacity and scheduling constraints.</li>
+</ul>
+<h3 id="d-wordpress-reports-a-database-connection-error">D. WordPress reports a database connection error</h3>
+<ul>
+<li>Verify MySQL Service DNS and port.</li>
+<li>Verify Secret key references.</li>
+<li>Check MySQL readiness and NetworkPolicy.</li>
+<li>Verify database/user initialization.</li>
+</ul>
+<h3 id="e-ingress-returns-404-or-503">E. Ingress returns 404 or 503</h3>
+<ul>
+<li>Inspect IngressClass and controller health.</li>
+<li>Check host/path rules and backend Service port.</li>
+<li>Verify Service endpoints and controller logs.</li>
+</ul>
+<h3 id="f-networkpolicy-blocks-all-traffic">F. NetworkPolicy blocks all traffic</h3>
+<ul>
+<li>Identify selected Pods.</li>
+<li>Check ingress and egress independently.</li>
+<li>Check DNS egress.</li>
+<li>Correct the policy and retest both allowed and denied traffic.</li>
+</ul>
+<p>For each scenario, record the symptom, investigation commands, root cause, fix, and proof of recovery.</p>
+<h2 id="exercise-16-final-end-to-end-validation">Exercise 16 — Final end-to-end validation</h2>
+<ul>
+<li>[ ] Namespace <code>wordpress</code> exists.</li>
+<li>[ ] <code>mysql-pvc</code> and <code>wordpress-pvc</code> are Bound.</li>
+<li>[ ] <code>wordpress-db-secret</code> contains all required keys.</li>
+<li>[ ] <code>wordpress-config</code> contains non-sensitive settings.</li>
+<li>[ ] MySQL Deployment is available.</li>
+<li>[ ] MySQL Service has ready endpoints.</li>
+<li>[ ] <code>wordpress-sa</code>, Role, and RoleBinding exist.</li>
+<li>[ ] WordPress Deployment is available.</li>
+<li>[ ] WordPress Service has ready endpoints.</li>
+<li>[ ] Ingress routes traffic, if a controller is installed.</li>
+<li>[ ] NetworkPolicies enforce the intended rules, if supported.</li>
+<li>[ ] WordPress connects to MySQL.</li>
+<li>[ ] Content survives Pod replacement.</li>
+<li>[ ] No container is repeatedly restarting.</li>
+<li>[ ] Resource requests and limits are configured.</li>
+</ul>
+<p>Capture these outputs for your lab notes:</p>
+<pre><code class="language-bash">kubectl get all -n wordpress
+kubectl get pvc -n wordpress
+kubectl get pv
+kubectl get configmap,secret,serviceaccount -n wordpress
+kubectl get role,rolebinding,networkpolicy -n wordpress
+kubectl get ingress -n wordpress
+kubectl get events -n wordpress --sort-by=.metadata.creationTimestamp
+</code></pre>
+<p>Note: PVs are cluster-scoped, so list them without <code>-n wordpress</code>.</p>
+<h2 id="optional-cka-speed-challenge">Optional CKA speed challenge</h2>
+<p>Set a 30-minute timer. Starting with a clean namespace, rebuild the core application:
+1. Namespace
+2. Secret and ConfigMap
+3. PVCs
+4. MySQL Deployment and Service
+5. WordPress ServiceAccount, Role, and RoleBinding
+6. WordPress Deployment and Service
+7. Verify workload readiness and Service endpoints</p>
+<p>Be prepared to explain each resource, whether it is namespaced or cluster-scoped, and how you would troubleshoot a failed Pod using <code>kubectl describe</code>, logs, events, and <code>kubectl get</code>.</p>
+<h2 id="concepts-to-explain-after-completing-the-lab">Concepts to explain after completing the lab</h2>
+<ul>
+<li>Deployment, ReplicaSet, and Pod</li>
+<li>Service selectors and endpoints</li>
+<li>ClusterIP, NodePort, and LoadBalancer</li>
+<li>Ingress and Ingress controller</li>
+<li>ConfigMap versus Secret</li>
+<li>PV, PVC, and StorageClass</li>
+<li><code>ReadWriteOnce</code> versus <code>ReadWriteMany</code></li>
+<li>ServiceAccount, Role, and RoleBinding</li>
+<li>Role versus ClusterRole</li>
+<li>NetworkPolicy ingress and egress</li>
+<li>Readiness versus liveness probes</li>
+<li>Resource requests versus limits</li>
+<li>Rolling updates and rollbacks</li>
+<li>Troubleshooting with events, logs, and resource descriptions</li>
+</ul>
+    </div>
+</article>
+
+<script>
+    function toggleToc() {
+        const container = document.getElementById('toc-container');
+        const arrow = document.getElementById('toc-arrow');
+        const button = document.getElementById('toc-button');
+        const isHidden = container.classList.contains('hidden');
+        
+        if (isHidden) {
+            container.classList.remove('hidden');
+            arrow.classList.add('rotate-180');
+            button.setAttribute('aria-expanded', 'true');
+        } else {
+            container.classList.add('hidden');
+            arrow.classList.remove('rotate-180');
+            button.setAttribute('aria-expanded', 'false');
+        }
+    }
+</script>
+
+    </main>
+</body>
+</html>
