@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Building a Kubernetes Cluster with Talos Linux. | Blog</title>
+    <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
+</head>
+<body class="bg-[#fafafa] text-[#1a1a1a] antialiased">
+    <nav class="border-b border-gray-100 bg-white sticky top-0 z-50">
+        <div class="max-w-4xl mx-auto px-6 h-16 flex items-center justify-between">
+            <a href="/index.html" class="font-bold text-xl tracking-tighter">BLOG.</a>
+            <div class="space-x-8 text-sm font-medium text-gray-600">
+                <a href="/about.html" class="hover:text-black transition">About</a>
+            </div>
+        </div>
+    </nav>
+
+    <main class="max-w-4xl mx-auto px-6 py-12">
+        
+<article class="prose prose-slate max-w-none">
+    <h1 class="text-4xl font-bold mb-2">Building a Kubernetes Cluster with Talos Linux.</h1>
+    
+    <!-- Tags Section -->
+    
+    <div class="flex flex-wrap gap-2 mb-8">
+        
+        <span class="text-[10px] font-bold uppercase tracking-widest bg-gray-100 text-gray-500 px-2 py-1 rounded">
+            Kubernetes
+        </span>
+        
+    </div>
+    
+
+    <!-- Toggleable Table of Contents -->
+    <div class="mb-8 border-b border-gray-100 pb-4">
+        <button 
+            onclick="toggleToc()" 
+            class="flex items-center gap-2 text-sm font-bold uppercase tracking-widest text-gray-500 hover:text-black transition-colors"
+            aria-expanded="false"
+            id="toc-button"
+        >
+            <span>Contents</span>
+            <svg id="toc-arrow" class="w-4 h-4 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+            </svg>
+        </button>
+        <div id="toc-container" class="hidden mt-4 text-sm text-gray-600 border-l border-gray-100 pl-4">
+            <div class="toc">
+<ul>
+<li><a href="#prerequisites">Prerequisites</a><ul>
+<li><a href="#a-bootable-talos-image">A bootable Talos image</a></li>
+<li><a href="#tooling-on-your-workstation">Tooling on your workstation</a></li>
+</ul>
+</li>
+<li><a href="#configuring-the-control-plane">Configuring the control plane</a><ul>
+<li><a href="#find-the-install-disk">Find the install disk</a></li>
+<li><a href="#generate-the-cluster-configuration">Generate the cluster configuration</a></li>
+<li><a href="#optional-tweaks">Optional tweaks</a></li>
+<li><a href="#install-the-control-plane">Install the control plane</a></li>
+</ul>
+</li>
+<li><a href="#configuring-the-worker-nodes">Configuring the worker nodes</a></li>
+<li><a href="#bootstrapping-etcd">Bootstrapping etcd</a></li>
+<li><a href="#connecting-to-the-cluster">Connecting to the cluster</a></li>
+<li><a href="#useful-commands">Useful commands</a></li>
+<li><a href="#wrapping-up">Wrapping up</a></li>
+</ul>
+</div>
+
+        </div>
+    </div>
+
+    <div class="article-body">
+        <p>Talos Linux is an operating system built for one job: running Kubernetes. There is no SSH, no shell and no package manager. You configure the whole machine through an API, using a single CLI tool called <code>talosctl</code>. That makes it a great fit for a small homelab: every node is configured declaratively, and rebuilding one is a matter of re-applying a YAML file.</p>
+<p>In this post I walk through how I built a Kubernetes cluster on four Dell 3060 mini PCs, from bootable USB to a healthy <code>kubectl get nodes</code>.</p>
+<h2 id="prerequisites">Prerequisites</h2>
+<h3 id="a-bootable-talos-image">A bootable Talos image</h3>
+<p>Head to <a href="https://factory.talos.dev/">factory.talos.dev</a> and create a bootable asset with the wizard, picking the options that match your hardware or VM.</p>
+<p>One thing to keep in mind: Talos has no package manager, so anything your hardware needs (firmware, drivers, system extensions) has to be selected in the Image Factory <em>before</em> you build the image. You can't install it later.</p>
+<p>I downloaded the image and wrote it to a USB stick, which I used to boot and install each host in turn.</p>
+<h3 id="tooling-on-your-workstation">Tooling on your workstation</h3>
+<p>Install <code>talosctl</code>. The <a href="https://docs.siderolabs.com/talos/v1.14/getting-started/talosctl">official guide</a> covers every installation option, but on macOS with Homebrew it looks like this:</p>
+<pre><code class="language-bash">brew tap siderolabs/tap
+brew trust siderolabs/tap
+brew install siderolabs/tap/talosctl
+</code></pre>
+<p>You'll also need:</p>
+<ul>
+<li><code>kubectl</code></li>
+<li>the Cilium CLI (<code>cilium</code>)</li>
+<li>an editor for the YAML configs: VS Code, Vim, whatever you like</li>
+</ul>
+<h2 id="configuring-the-control-plane">Configuring the control plane</h2>
+<p>Boot the first host from the USB stick. Talos will start in maintenance mode and wait for a configuration, listening on the IP it got from your network (check your router or the console output).</p>
+<h3 id="find-the-install-disk">Find the install disk</h3>
+<p>Ask the node which disks it sees:</p>
+<pre><code class="language-bash">talosctl get disks --insecure --nodes &lt;control-plane-ip&gt;
+</code></pre>
+<p>The <code>--insecure</code> flag is needed because the node doesn't have any certificates yet. Note the disk you want Talos installed on (for example <code>sda</code>).</p>
+<h3 id="generate-the-cluster-configuration">Generate the cluster configuration</h3>
+<pre><code class="language-bash">talosctl gen config &lt;cluster-name&gt; https://&lt;control-plane-ip&gt;:6443 --install-disk /dev/&lt;disk&gt;
+</code></pre>
+<p>This creates three files:</p>
+<ul>
+<li><code>controlplane.yaml</code>: the machine configuration for control plane nodes</li>
+<li><code>worker.yaml</code>: the machine configuration for worker nodes</li>
+<li><code>talosconfig</code>: the client configuration <code>talosctl</code> uses to talk to your cluster</li>
+</ul>
+<p>Keep these safe. They contain the secrets for your cluster.</p>
+<h3 id="optional-tweaks">Optional tweaks</h3>
+<p><strong>Set a hostname.</strong> Add a <code>HostnameConfig</code> document to the configuration:</p>
+<pre><code class="language-yaml">apiVersion: v1alpha1
+kind: HostnameConfig
+hostname: dell-01
+</code></pre>
+<p><strong>Allow workloads on the control plane.</strong> By default the control plane node is tainted so regular pods don't land on it. With a small cluster of mini PCs I want every node to pull its weight, so I removed the taint by commenting out (or deleting) these lines in <code>controlplane.yaml</code>:</p>
+<pre><code class="language-yaml"># taints:
+#    node-role.kubernetes.io/control-plane: NoSchedule
+</code></pre>
+<h3 id="install-the-control-plane">Install the control plane</h3>
+<pre><code class="language-bash">talosctl apply-config --insecure --nodes &lt;control-plane-ip&gt; --file controlplane.yaml
+</code></pre>
+<p>The node installs Talos to disk and reboots. Remove the USB stick when it does so it doesn't boot from it again.</p>
+<h2 id="configuring-the-worker-nodes">Configuring the worker nodes</h2>
+<p>Repeat the process for each worker. Boot the host from the USB stick and look up its disks:</p>
+<pre><code class="language-bash">talosctl get disks -n 192.168.1.195 --insecure
+</code></pre>
+<pre><code class="language-text">NODE            NAMESPACE   TYPE   ID    VERSION   SIZE     READ ONLY   TRANSPORT   ROTATIONAL   MODEL
+192.168.1.195   runtime     Disk   sda   2         128 GB   false       sata                     SK hynix SC311 S
+192.168.1.195   runtime     Disk   sdb   7         15 GB    false       usb         true         Cruzer Blade
+</code></pre>
+<p>Here <code>sda</code> is the 128 GB SATA SSD, which is where Talos goes. <code>sdb</code> is the USB stick I booted from, so make sure you don't pick that one.</p>
+<p>Then apply the worker configuration:</p>
+<pre><code class="language-bash">talosctl apply-config --insecure --nodes &lt;worker-ip&gt; --file worker.yaml
+</code></pre>
+<p>Do this for every worker. In my case that's three workers plus the control plane, for a total of four nodes.</p>
+<h2 id="bootstrapping-etcd">Bootstrapping etcd</h2>
+<p>Once the machines have rebooted into their installed system, bootstrap the etcd cluster. This is done <strong>once</strong>, against a single control plane node:</p>
+<pre><code class="language-bash">talosctl bootstrap --nodes &lt;control-plane-ip&gt; --talosconfig=./talosconfig
+</code></pre>
+<p>Then check that everything is healthy:</p>
+<pre><code class="language-bash">talosctl --nodes &lt;control-plane-ip&gt; --talosconfig=./talosconfig health
+</code></pre>
+<h2 id="connecting-to-the-cluster">Connecting to the cluster</h2>
+<p>Fetch the kubeconfig:</p>
+<pre><code class="language-bash">talosctl kubeconfig --nodes &lt;control-plane-ip&gt; --talosconfig=./talosconfig
+</code></pre>
+<p>And check the nodes:</p>
+<pre><code class="language-bash">kubectl get nodes
+</code></pre>
+<p>You should see all four nodes listed. At this point you have a working Kubernetes cluster.</p>
+<h2 id="useful-commands">Useful commands</h2>
+<p>Since there's no SSH, <code>talosctl</code> is how you look inside a node.</p>
+<p><strong>Talos dashboard.</strong> The same view you'd see with a monitor plugged into the server:</p>
+<pre><code class="language-bash">talosctl dashboard -n &lt;control-plane-ip&gt; -e &lt;control-plane-ip&gt; --talosconfig=./talosconfig
+</code></pre>
+<p><strong>Follow logs</strong> of a service, here etcd:</p>
+<pre><code class="language-bash">talosctl logs -f -n &lt;control-plane-ip&gt; -e &lt;control-plane-ip&gt; --talosconfig=./talosconfig etcd
+</code></pre>
+<p><strong>Service status:</strong></p>
+<pre><code class="language-bash">talosctl -n &lt;control-plane-ip&gt; -e &lt;control-plane-ip&gt; --talosconfig=./talosconfig services
+</code></pre>
+<h2 id="wrapping-up">Wrapping up</h2>
+<p>The whole setup comes down to a handful of commands: build an image, generate configs, apply them to each node, bootstrap etcd once, and grab your kubeconfig. Because everything lives in YAML files, reinstalling a node is just booting it again and re-applying its config.</p>
+<p>Next up is networking: I installed the Cilium CLI for that, which will be the next step for this cluster.</p>
+    </div>
+</article>
+
+<script>
+    function toggleToc() {
+        const container = document.getElementById('toc-container');
+        const arrow = document.getElementById('toc-arrow');
+        const button = document.getElementById('toc-button');
+        const isHidden = container.classList.contains('hidden');
+        
+        if (isHidden) {
+            container.classList.remove('hidden');
+            arrow.classList.add('rotate-180');
+            button.setAttribute('aria-expanded', 'true');
+        } else {
+            container.classList.add('hidden');
+            arrow.classList.remove('rotate-180');
+            button.setAttribute('aria-expanded', 'false');
+        }
+    }
+</script>
+
+    </main>
+</body>
+</html>
