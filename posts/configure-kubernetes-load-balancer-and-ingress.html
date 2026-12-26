@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Configure Kubernetes Load Balancer And Ingress | Blog</title>
+    <meta name="description" content="Setup Cilium Load Balancer and Nginx Ingress in our Talos Cluster.">
+    <link rel="canonical" href="https://jjuanmaherrera.github.io/posts/configure-kubernetes-load-balancer-and-ingress.html">
+    <link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body class="bg-[#fafafa] text-[#1a1a1a] antialiased">
+    <nav class="border-b border-gray-100 bg-white sticky top-0 z-50">
+        <div class="max-w-4xl mx-auto px-6 h-16 flex items-center justify-between">
+            <a href="/index.html" class="font-bold text-xl tracking-tighter">BLOG.</a>
+            <div class="space-x-8 text-sm font-medium text-gray-600">
+                <a href="/about.html" class="hover:text-black transition">About</a>
+            </div>
+        </div>
+    </nav>
+
+    <main class="max-w-4xl mx-auto px-6 py-12">
+        
+<article class="prose prose-slate max-w-none">
+    <h1 class="text-4xl font-bold mb-2">Configure Kubernetes Load Balancer And Ingress</h1>
+    
+    <!-- Tags Section -->
+    
+    <div class="flex flex-wrap gap-2 mb-8">
+        
+        <span class="text-[10px] font-bold uppercase tracking-widest bg-gray-100 text-gray-500 px-2 py-1 rounded">
+            kubernetes
+        </span>
+        
+        <span class="text-[10px] font-bold uppercase tracking-widest bg-gray-100 text-gray-500 px-2 py-1 rounded">
+            cilium
+        </span>
+        
+        <span class="text-[10px] font-bold uppercase tracking-widest bg-gray-100 text-gray-500 px-2 py-1 rounded">
+            load balancer
+        </span>
+        
+    </div>
+    
+
+    <!-- Toggleable Table of Contents -->
+    <div class="mb-8 border-b border-gray-100 pb-4">
+        <button 
+            onclick="toggleToc()" 
+            class="flex items-center gap-2 text-sm font-bold uppercase tracking-widest text-gray-500 hover:text-black transition-colors"
+            aria-expanded="false"
+            id="toc-button"
+        >
+            <span>Contents</span>
+            <svg id="toc-arrow" class="w-4 h-4 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+            </svg>
+        </button>
+        <div id="toc-container" class="hidden mt-4 text-sm text-gray-600 border-l border-gray-100 pl-4">
+            <div class="toc">
+<ul>
+<li><a href="#cilium-lb-ipam">Cilium LB-IPAM</a><ul>
+<li><a href="#disable-kube-proxy">Disable kube-proxy</a></li>
+<li><a href="#generate-the-cilium-manifest">Generate the Cilium manifest</a></li>
+<li><a href="#create-the-ip-pool-and-l2-policy">Create the IP pool and L2 policy</a></li>
+<li><a href="#test-the-load-balancer">Test the load balancer</a></li>
+</ul>
+</li>
+<li><a href="#ingress-controller">Ingress Controller</a><ul>
+<li><a href="#expose-the-controller">Expose the controller</a></li>
+</ul>
+</li>
+<li><a href="#wrapping-up">Wrapping up</a></li>
+</ul>
+</div>
+
+        </div>
+    </div>
+
+    <div class="article-body">
+        <p>On a cloud provider, creating a <code>LoadBalancer</code> service gets you an external IP automatically. On bare metal nothing does that for you, and the service waits in <code>Pending</code>. In this post I fix that in my Talos cluster with Cilium LB-IPAM and L2 announcements, then put NGINX Ingress Controller behind it.</p>
+<h2 id="cilium-lb-ipam">Cilium LB-IPAM</h2>
+<p>LB-IPAM assigns IP addresses to <code>LoadBalancer</code> services, and L2 announcements make those addresses reachable on the local network by answering ARP requests. L2 announcements require Cilium to replace kube-proxy, so we start there.</p>
+<h3 id="disable-kube-proxy">Disable kube-proxy</h3>
+<p>Create <code>disable-kubeproxy-cp.yaml</code>. The <code>KubeProxyConfig</code> document needs Talos 1.14 or later; on older versions, set <code>cluster.proxy.disabled: true</code> instead.</p>
+<pre><code class="language-yaml">apiVersion: v1alpha1
+kind: KubeProxyConfig
+enabled: false
+</code></pre>
+<p>Patch the control plane node:</p>
+<pre><code class="language-bash">talosctl patch mc --nodes &lt;control-plane-ip&gt; --patch @disable-kubeproxy-cp.yaml
+</code></pre>
+<p>Talos does not remove the existing DaemonSet, so check for it and delete it:</p>
+<pre><code class="language-bash">kubectl -n kube-system get ds kube-proxy
+kubectl -n kube-system delete ds kube-proxy
+</code></pre>
+<p>Confirm the kube-proxy pods are gone:</p>
+<pre><code class="language-bash">kubectl get pods -A
+</code></pre>
+<h3 id="generate-the-cilium-manifest">Generate the Cilium manifest</h3>
+<p><code>k8sServiceHost=localhost</code> and port <code>7445</code> point Cilium at KubePrism, the local API server endpoint that Talos runs on every node.</p>
+<pre><code class="language-bash">helm repo add cilium https://helm.cilium.io/
+helm repo update
+
+helm template cilium cilium/cilium --version 1.20.5 \
+    --namespace kube-system \
+    --set ipam.mode=kubernetes \
+    --set kubeProxyReplacement=true \
+    --set k8sServiceHost=localhost \
+    --set k8sServicePort=7445 \
+    --set l2announcements.enabled=true \
+    --set k8sClientRateLimit.qps=10 \
+    --set k8sClientRateLimit.burst=20 \
+    --set securityContext.capabilities.ciliumAgent=&quot;{CHOWN,KILL,NET_ADMIN,NET_RAW,IPC_LOCK,SYS_ADMIN,SYS_RESOURCE,DAC_OVERRIDE,FOWNER,SETGID,SETUID}&quot; \
+    --set securityContext.capabilities.cleanCiliumState=&quot;{NET_ADMIN,SYS_ADMIN,SYS_RESOURCE}&quot; \
+    --set cgroup.autoMount.enabled=false \
+    --set cgroup.hostRoot=/sys/fs/cgroup &gt; cilium.yaml
+</code></pre>
+<p>Apply it, then restart Cilium so the running pods pick up the new configuration:</p>
+<pre><code class="language-bash">kubectl apply -f ./cilium.yaml
+kubectl -n kube-system rollout restart deployment/cilium-operator
+kubectl -n kube-system rollout restart ds/cilium
+</code></pre>
+<h3 id="create-the-ip-pool-and-l2-policy">Create the IP pool and L2 policy</h3>
+<p>I split my network into <code>/26</code> blocks and dedicated one of them to load balancers. Keep that range out of your DHCP scope. L2 announcements also only work if your clients see these addresses as part of their own layer 2 network; across routed subnets you would need BGP.</p>
+<p>First, check the interface name on Talos:</p>
+<pre><code class="language-bash">talosctl get links -n &lt;node-ip&gt;
+</code></pre>
+<p>Then save the following as <code>cilium-lb-pool.yaml</code>, adjusting the addresses and interface pattern to your network:</p>
+<pre><code class="language-yaml">apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: k8s-lb-pool
+spec:
+  blocks:
+    - start: 192.168.1.129
+      stop: 192.168.1.190
+---
+apiVersion: cilium.io/v2alpha1
+kind: CiliumL2AnnouncementPolicy
+metadata:
+  name: default-l2
+spec:
+  loadBalancerIPs: true
+  interfaces:
+    - ^enp.*      # adjust to your NIC name, e.g. eth0 / enp0s31f6
+</code></pre>
+<pre><code class="language-bash">kubectl apply -f cilium-lb-pool.yaml
+</code></pre>
+<h3 id="test-the-load-balancer">Test the load balancer</h3>
+<pre><code class="language-bash">kubectl create deployment nginx --image=nginx:1.26
+kubectl expose deployment nginx --type=LoadBalancer --port=80
+kubectl get svc nginx
+</code></pre>
+<p>The service gets the first address from the pool:</p>
+<pre><code class="language-text">NAME            TYPE           CLUSTER-IP       EXTERNAL-IP     PORT(S)        AGE
+service/nginx   LoadBalancer   10.107.153.158   192.168.1.129   80:30677/TCP   116m
+</code></pre>
+<p>Open <code>http://192.168.1.129</code> from another machine on the network and you should see the NGINX welcome page.</p>
+<h2 id="ingress-controller">Ingress Controller</h2>
+<p>A load balancer gives each service its own IP. An ingress controller lets many HTTP services share one, routing by hostname and path. I use F5's NGINX Ingress Controller (not the retired community <code>ingress-nginx</code> project), following the <a href="https://docs.f5.com/nginx-ingress-controller/install/manifests/">manifest installation guide</a>.</p>
+<p>Clone the repository:</p>
+<pre><code class="language-bash">git clone https://github.com/nginx/kubernetes-ingress.git --branch v5.8.1
+cd kubernetes-ingress
+</code></pre>
+<p>Create the namespace, service account, RBAC, configuration and ingress class:</p>
+<pre><code class="language-bash">kubectl apply -f deployments/common/ns-and-sa.yaml
+kubectl apply -f deployments/rbac/rbac.yaml
+kubectl apply -f deployments/common/nginx-config.yaml
+kubectl apply -f deployments/common/ingress-class.yaml
+</code></pre>
+<p>Add the custom resource definitions:</p>
+<pre><code class="language-bash">kubectl apply -f config/crd/bases/k8s.nginx.org_virtualservers.yaml
+kubectl apply -f config/crd/bases/k8s.nginx.org_virtualserverroutes.yaml
+kubectl apply -f config/crd/bases/k8s.nginx.org_transportservers.yaml
+kubectl apply -f config/crd/bases/k8s.nginx.org_policies.yaml
+kubectl apply -f config/crd/bases/k8s.nginx.org_globalconfigurations.yaml
+</code></pre>
+<p>Deploy the controller and check that it is running:</p>
+<pre><code class="language-bash">kubectl apply -f deployments/deployment/nginx-ingress.yaml
+kubectl get pods --namespace=nginx-ingress
+</code></pre>
+<h3 id="expose-the-controller">Expose the controller</h3>
+<p>Create the <code>LoadBalancer</code> service:</p>
+<pre><code class="language-bash">kubectl apply -f deployments/service/loadbalancer.yaml
+</code></pre>
+<p>This manifest sets <code>externalTrafficPolicy: Local</code>, which Cilium L2 announcements do not support: the IP can be announced by a node with no controller pod, and traffic is dropped. Change it to <code>Cluster</code>:</p>
+<pre><code class="language-bash">kubectl -n nginx-ingress patch svc nginx-ingress -p '{&quot;spec&quot;:{&quot;externalTrafficPolicy&quot;:&quot;Cluster&quot;}}'
+</code></pre>
+<p>The trade-off is that NGINX no longer sees the real client IP.</p>
+<p>Find the external IP:</p>
+<pre><code class="language-bash">kubectl get svc -A
+</code></pre>
+<pre><code class="language-text">NAMESPACE       NAME            TYPE           CLUSTER-IP       EXTERNAL-IP     PORT(S)                      AGE
+cka-lab         nginx           LoadBalancer   10.107.153.158   192.168.1.129   80:30677/TCP                 163m
+default         kubernetes      ClusterIP      10.96.0.1        &lt;none&gt;          443/TCP                      11d
+kube-system     cilium-envoy    ClusterIP      None             &lt;none&gt;          9964/TCP                     3h30m
+kube-system     hubble-peer     ClusterIP      10.102.79.245    &lt;none&gt;          443/TCP                      3h30m
+kube-system     kube-dns        ClusterIP      10.96.0.10       &lt;none&gt;          53/UDP,53/TCP,9153/TCP       11d
+nginx-ingress   nginx-ingress   LoadBalancer   10.103.82.226    192.168.1.130   80:32647/TCP,443:30195/TCP   6s
+</code></pre>
+<p>The controller received <code>192.168.1.130</code>. Open it in a browser: a <code>404 Not Found</code> from NGINX is expected, because no <code>Ingress</code> rules exist yet.</p>
+<h2 id="wrapping-up">Wrapping up</h2>
+<p>The cluster now hands out LAN addresses to <code>LoadBalancer</code> services and has a single HTTP entry point at the ingress controller. The next step is to create <code>Ingress</code> resources with <code>ingressClassName: nginx</code> to route hostnames to services.</p>
+    </div>
+</article>
+
+<script>
+    function toggleToc() {
+        const container = document.getElementById('toc-container');
+        const arrow = document.getElementById('toc-arrow');
+        const button = document.getElementById('toc-button');
+        const isHidden = container.classList.contains('hidden');
+        
+        if (isHidden) {
+            container.classList.remove('hidden');
+            arrow.classList.add('rotate-180');
+            button.setAttribute('aria-expanded', 'true');
+        } else {
+            container.classList.add('hidden');
+            arrow.classList.remove('rotate-180');
+            button.setAttribute('aria-expanded', 'false');
+        }
+    }
+</script>
+
+    </main>
+</body>
+</html>
